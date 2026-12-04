@@ -155,6 +155,34 @@ it('lets a running turn finish on its account', async () => {
   expect(chat.rig.closeSession).not.toHaveBeenCalled()
 })
 
+it('sends a fresh message once on the selected account after a failed worker dispatch closes', async () => {
+  const chat = await idleClaudeChat()
+  await chat.hitUsageLimit()
+  let dispatchOpen = true
+  chat.rig.host.deps.hasOpenDispatch = () => dispatchOpen
+  chat.select('/homes/b')
+  await chat.moveChats()
+
+  const text = 'Start the next task on the selected account'
+  const moves = () =>
+    chat.rig.dispatch.mock.calls
+      .filter(([input]) => JSON.stringify(input.body.blocks).includes(text))
+      .map(([input]) => input.fence)
+  const sent = chat.rig.send(text)
+  expect(await sent.result).toMatchObject({ ok: true })
+  await eventually(async () =>
+    expect((await chat.rig.drafts()).length + moves().length).toBe(1)
+  )
+  expect(moves()).toEqual([])
+  expect(await chat.rig.drafts()).toEqual([{ messageId: sent.id, state: 'waiting' }])
+  expect(await chat.rig.queuePause()).toBeNull()
+
+  dispatchOpen = false
+  await chat.moveChats()
+  await eventually(() => expect(moves()).toEqual([chat.child()?.fence]))
+  expect(chat.child()?.accountHome).toEqual(home('/homes/b'))
+})
+
 it('keeps an agent that owes its lead a wake-up when its last turn ended normally', async () => {
   const chat = await idleClaudeChat()
   const waiting = chat.child()
